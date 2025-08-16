@@ -1,120 +1,206 @@
-# Image optimization tool
-# Copyright Volkan Kücükbudak
-# Source https://github.com/VolkanSah/image-optimizer/
-import streamlit as st
+import gradio as gr
 from PIL import Image
 import io
-import traceback
 import time
 
-def compress_image(image, format='webp', quality=85):
+def compress_image(image, target_format='webp', quality=85):
+    """
+    Compress and convert image to specified format
+    """
     try:
-        # Korrektur: Wandle 'jpg' in 'jpeg' um
-        save_format = 'jpeg' if format.lower() == 'jpg' else format
+        if image is None:
+            return None, "No image provided"
         
-        # Korrektur: Quality-Wert wird umgekehrt angewendet
-        adjusted_quality = 101 - quality  # Dies dreht die Skala um
+        # Convert format name for PIL
+        save_format = 'JPEG' if target_format.lower() == 'jpg' else target_format.upper()
         
+        # Create byte buffer
         img_byte_arr = io.BytesIO()
-        image.save(img_byte_arr, format=save_format.upper(), quality=adjusted_quality)
-        img_byte_arr.seek(0)
-        return Image.open(img_byte_arr)
-    except Exception as e:
-        st.error(f"Image compression error: {e}")
-        st.error(traceback.format_exc())
-        return None
-
-def main():
-    st.title("Image optimization tool")
-    
-    st.sidebar.header("Optimization settings")
-    
-    uploaded_file = st.file_uploader("Select an image", type=['jpg', 'png', 'jpeg', 'webp'])
-    
-    if uploaded_file is not None:
-        try:
-            original_image = Image.open(uploaded_file)
-            
-            current_format = original_image.format.lower() if original_image.format else uploaded_file.name.split('.')[-1].lower()
-            current_format = 'jpeg' if current_format == 'jpg' else current_format
-            
-            st.subheader("Original image")
-            st.image(original_image, caption=f"Original image ({current_format.upper()})")
-            
-            original_size_bytes = len(uploaded_file.getvalue())
-            st.write(f"Original image size: {original_size_bytes} Bytes")
-            
-            compression_quality = st.sidebar.slider(
-                "Compression quality (100 = best quality, 1 = smallest file)", 
-                min_value=1, 
-                max_value=100, 
-                value=85
-            )
-            
-            target_formats = [fmt for fmt in ['webp', 'jpg', 'png'] if fmt != current_format]
-            
-            target_format = st.sidebar.selectbox(
-                "Target format", 
-                target_formats
-            )
-            
-            st.warning("⚠️ Please click 'Optimize Image' ONLY ONCE'!")
-            
-            progress_bar = st.progress(0)
-            
-            if st.button("Optimize image"):
-                try:
-                    progress_bar.progress(20)
-                    time.sleep(0.5)
-                    
-                    optimized_image = compress_image(
-                        original_image, 
-                        format=target_format, 
-                        quality=compression_quality
-                    )
-                    
-                    progress_bar.progress(60)
-                    time.sleep(0.5)
-                    
-                    if optimized_image:
-                        save_format = 'jpeg' if target_format.lower() == 'jpg' else target_format
-                        
-                        img_byte_arr = io.BytesIO()
-                        optimized_image.save(img_byte_arr, format=save_format.upper(), quality=101-compression_quality)
-                        img_byte_arr.seek(0)
-                        
-                        progress_bar.progress(100)
-                        time.sleep(0.5)
-                        
-                        optimized_size_bytes = img_byte_arr.getbuffer().nbytes
-                        compression_ratio = (1 - optimized_size_bytes / original_size_bytes) * 100
-                        
-                        st.subheader("Optimization results")
-                        col1, col2 = st.columns(2)
-                        
-                        with col1:
-                            st.image(optimized_image, caption=f"Optimized ({target_format.upper()})")
-                        
-                        with col2:
-                            st.write(f"Original size: {original_size_bytes} Bytes")
-                            st.write(f"Optimized size: {optimized_size_bytes} Bytes")
-                            st.write(f"Compression rate: {compression_ratio:.2f}%")
-                        
-                        st.download_button(
-                            label=f"Download {target_format.upper()}",
-                            data=img_byte_arr,
-                            file_name=f"optimized_image.{target_format}",
-                            mime=f"image/{target_format}"
-                        )
-                    
-                    progress_bar.empty()
-                
-                except Exception as e:
-                    st.error(f"Image optimization error: {e}")
-                    progress_bar.empty()
         
-        except Exception as e:
-            st.error(f"Error loading image: {e}")
+        # Handle different format requirements
+        if target_format.lower() in ['jpg', 'jpeg']:
+            # Convert to RGB if necessary for JPEG
+            if image.mode in ('RGBA', 'LA', 'P'):
+                image = image.convert('RGB')
+            image.save(img_byte_arr, format='JPEG', quality=quality, optimize=True)
+        elif target_format.lower() == 'png':
+            # PNG doesn't use quality parameter
+            image.save(img_byte_arr, format='PNG', optimize=True)
+        elif target_format.lower() == 'webp':
+            image.save(img_byte_arr, format='WEBP', quality=quality, optimize=True)
+        
+        img_byte_arr.seek(0)
+        optimized_image = Image.open(img_byte_arr)
+        
+        return optimized_image, None
+        
+    except Exception as e:
+        return None, f"Compression error: {str(e)}"
+
+def calculate_file_size(image, format_name, quality=85):
+    """Calculate file size for given format and quality"""
+    try:
+        img_byte_arr = io.BytesIO()
+        save_format = 'JPEG' if format_name.lower() == 'jpg' else format_name.upper()
+        
+        if format_name.lower() in ['jpg', 'jpeg']:
+            if image.mode in ('RGBA', 'LA', 'P'):
+                image = image.convert('RGB')
+            image.save(img_byte_arr, format='JPEG', quality=quality, optimize=True)
+        elif format_name.lower() == 'png':
+            image.save(img_byte_arr, format='PNG', optimize=True)
+        elif format_name.lower() == 'webp':
+            image.save(img_byte_arr, format='WEBP', quality=quality, optimize=True)
+        
+        return len(img_byte_arr.getvalue())
+    except:
+        return 0
+
+def process_image(image, target_format, quality):
+    """Main processing function for Gradio interface"""
+    
+    if image is None:
+        return None, "Please upload an image first", None
+    
+    try:
+        # Get original image info
+        original_format = getattr(image, 'format', 'Unknown').lower()
+        if original_format == 'jpeg':
+            original_format = 'jpg'
+        
+        # Calculate original size
+        original_size = calculate_file_size(image, original_format, 95)  # Assume high quality for original
+        
+        # Process image
+        optimized_image, error = compress_image(image, target_format, quality)
+        
+        if error:
+            return None, error, None
+        
+        # Calculate optimized size
+        optimized_size = calculate_file_size(optimized_image, target_format, quality)
+        
+        # Calculate compression ratio
+        if original_size > 0:
+            compression_ratio = ((original_size - optimized_size) / original_size) * 100
+        else:
+            compression_ratio = 0
+        
+        # Create info text
+        info_text = f"""
+**Optimization Results:**
+- Original format: {original_format.upper()}
+- Target format: {target_format.upper()}
+- Original size: ~{original_size:,} bytes
+- Optimized size: ~{optimized_size:,} bytes
+- Compression: {compression_ratio:.1f}%
+- Quality setting: {quality}%
+"""
+        
+        return optimized_image, info_text, optimized_image
+        
+    except Exception as e:
+        return None, f"Processing error: {str(e)}", None
+
+def create_interface():
+    """Create and configure Gradio interface"""
+    
+    with gr.Blocks(title="Image Optimizer", theme=gr.themes.Soft()) as demo:
+        
+        gr.Markdown("# 🖼️ Image Optimizer")
+        gr.Markdown("Upload an image and optimize it by changing format and compression settings.")
+        
+        with gr.Row():
+            with gr.Column(scale=1):
+                # Input controls
+                input_image = gr.Image(
+                    label="Upload Image",
+                    type="pil",
+                    sources=["upload"],
+                    interactive=True
+                )
+                
+                target_format = gr.Dropdown(
+                    choices=["webp", "jpg", "png"],
+                    value="webp",
+                    label="Target Format",
+                    info="WebP usually provides best compression"
+                )
+                
+                quality = gr.Slider(
+                    minimum=10,
+                    maximum=95,
+                    value=85,
+                    step=5,
+                    label="Quality",
+                    info="Higher = better quality, larger file"
+                )
+                
+                optimize_btn = gr.Button(
+                    "🚀 Optimize Image",
+                    variant="primary",
+                    size="lg"
+                )
+            
+            with gr.Column(scale=1):
+                # Output
+                output_image = gr.Image(
+                    label="Optimized Image",
+                    type="pil",
+                    interactive=False
+                )
+                
+                info_output = gr.Markdown(
+                    label="Results",
+                    value="Upload an image and click optimize to see results."
+                )
+                
+                download_file = gr.File(
+                    label="Download Optimized Image",
+                    visible=False
+                )
+        
+        # Auto-update on parameter change
+        def update_preview(image, fmt, qual):
+            if image is not None:
+                return process_image(image, fmt, qual)
+            return None, "Upload an image to see preview", None
+        
+        # Event handlers
+        optimize_btn.click(
+            fn=process_image,
+            inputs=[input_image, target_format, quality],
+            outputs=[output_image, info_output, download_file]
+        )
+        
+        # Auto-update when parameters change (optional - remove if too slow)
+        target_format.change(
+            fn=update_preview,
+            inputs=[input_image, target_format, quality],
+            outputs=[output_image, info_output, download_file]
+        )
+        
+        quality.change(
+            fn=update_preview,
+            inputs=[input_image, target_format, quality],
+            outputs=[output_image, info_output, download_file]
+        )
+        
+        gr.Markdown("""
+        ### Tips:
+        - **WebP** format usually provides the best compression ratio
+        - **Quality 85%** is often a good balance between size and quality
+        - **PNG** is lossless but creates larger files
+        - **JPG** is good for photos, but doesn't support transparency
+        """)
+    
+    return demo
 
 if __name__ == "__main__":
-    main()
+    demo = create_interface()
+    demo.launch(
+        server_name="0.0.0.0",  # For HuggingFace Spaces
+        server_port=7860,       # Standard port for HF Spaces
+        share=False,
+        show_error=True
+    )
